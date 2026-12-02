@@ -488,9 +488,33 @@
   window._firebase_set = set;
   window._firebase_onValue = onValue;
 
+  function obterChaveFilaStorage(uid, firebaseIdx) {
+    return `kbs_fila_storage_${uid || 'anon'}_bloco_${firebaseIdx}`;
+  }
+
+  function lerIndiceSalvoStorage(uid, firebaseIdx, totalArquivos) {
+    if (!totalArquivos || totalArquivos <= 0) return 0;
+    try {
+      const salvo = parseInt(localStorage.getItem(obterChaveFilaStorage(uid, firebaseIdx)), 10);
+      if (!isNaN(salvo) && salvo >= 0 && salvo < totalArquivos) {
+        return salvo;
+      }
+    } catch (e) {}
+    return 0;
+  }
+
+  function salvarIndiceStorage(uid, firebaseIdx, proximoIndice, totalArquivos) {
+    if (!totalArquivos || totalArquivos <= 0) return;
+    const indiceNormalizado = ((proximoIndice % totalArquivos) + totalArquivos) % totalArquivos;
+    try {
+      localStorage.setItem(obterChaveFilaStorage(uid, firebaseIdx), String(indiceNormalizado));
+    } catch (e) {}
+  }
+
   window.iniciarLeituraFirebase = function(referenciaDinamica) {
       window._firebase_onValue(referenciaDinamica, snap => {
         const dadosFirebase = snap.val() || {};
+        const uidAtual = auth.currentUser ? auth.currentUser.uid : 'anon';
         
         let blocoAtivoAtual = blocos[idxBloco];
         let firebaseIndexRodando = (blocoAtivoAtual && blocoAtivoAtual._firebaseIndex !== undefined) ? blocoAtivoAtual._firebaseIndex : null;
@@ -512,8 +536,15 @@
           }
 
           const estavaRodando = blocoAntigo ? blocoAntigo._agendadoRodando : false;
-          const arquivoAtualPreservado = blocoAntigo ? blocoAntigo.arquivoAtual : 0;
           const countPreservado = blocoAntigo ? blocoAntigo._count : 0;
+
+          let indiceRetomada = blocoAntigo
+            ? (blocoAntigo._proximoIndiceStorage !== undefined ? blocoAntigo._proximoIndiceStorage : blocoAntigo.arquivoAtual)
+            : lerIndiceSalvoStorage(uidAtual, i, linksArr.length);
+
+          if (indiceRetomada >= linksArr.length) {
+            indiceRetomada = 0;
+          }
 
           let horariosAdminArr = [];
           if (Array.isArray(d.horarios) && d.horarios.length > 0) {
@@ -544,7 +575,10 @@
             tempo: 0, 
             sessaoRestante: 0, 
             pauseRestante: 0, 
-            arquivoAtual: arquivoAtualPreservado < listaArquivosFirebase.length ? arquivoAtualPreservado : 0, 
+            arquivoAtual: indiceRetomada,
+            _proximoIndiceStorage: indiceRetomada,
+            _tocandoSequenciaStorage: blocoAntigo ? Boolean(blocoAntigo._tocandoSequenciaStorage) : false,
+            _indiceEmReproducao: blocoAntigo ? blocoAntigo._indiceEmReproducao : null,
             limitePorCiclo: 0,
             ytlink: d.yt || '', 
             m3ulink: d.m3u || '', 
@@ -565,16 +599,21 @@
         novosBlocosAgendados.forEach(bFb => {
           const indexExistente = blocosFinais.findIndex(b => b._firebaseIndex === bFb._firebaseIndex);
           if (indexExistente !== -1) {
-            blocosFinais[indexExistente].ytlink = bFb.ytlink;
-            blocosFinais[indexExistente].m3ulink = bFb.m3ulink;
-            blocosFinais[indexExistente].horariosAdmin = bFb.horariosAdmin;
-            blocosFinais[indexExistente].horaInicio = bFb.horaInicio;
-            blocosFinais[indexExistente].horaFim = bFb.horaFim;
-            blocosFinais[indexExistente].diaSemana = bFb.diaSemana;
-            blocosFinais[indexExistente].nome = bFb.nome;
-            blocosFinais[indexExistente].fbLinksArray = bFb.fbLinksArray;
-            if (blocosFinais[indexExistente].arquivos.length === 0) {
-              blocosFinais[indexExistente].arquivos = bFb.arquivos;
+            const atual = blocosFinais[indexExistente];
+            atual.ytlink = bFb.ytlink;
+            atual.m3ulink = bFb.m3ulink;
+            atual.horariosAdmin = bFb.horariosAdmin;
+            atual.horaInicio = bFb.horaInicio;
+            atual.horaFim = bFb.horaFim;
+            atual.diaSemana = bFb.diaSemana;
+            atual.nome = bFb.nome;
+            atual.fbLinksArray = bFb.fbLinksArray;
+            if (!atual._tocandoSequenciaStorage || atual.arquivos.length === 0) {
+              atual.arquivos = bFb.arquivos;
+              atual.progresso = new Array(bFb.arquivos.length).fill(0);
+              if (atual.arquivoAtual >= atual.arquivos.length) {
+                atual.arquivoAtual = 0;
+              }
             }
           } else {
             blocosFinais.push(bFb);
@@ -1450,6 +1489,13 @@ function verificarAgendados() {
           };
         }
       }
+
+      if (b.tipo === 'youtube' && b.arquivos && b.arquivos.length > 0 && !b.ytlink && !b.m3ulink) {
+        const proximo = (b._proximoIndiceStorage !== undefined ? b._proximoIndiceStorage : b.arquivoAtual) || 0;
+        b.arquivoAtual = proximo < b.arquivos.length ? proximo : 0;
+        b._tocandoSequenciaStorage = false;
+        b._indiceEmReproducao = null;
+      }
       
       blocos.forEach(bl => bl._agendadoRodando = false);
       b._agendadoRodando = true; idxBloco = indiceParaRodar; sistemaIniciado = true; tocarAtual();
@@ -1458,6 +1504,8 @@ function verificarAgendados() {
     const agendadoQueEstavaRodando = blocos.find(b => b._agendadoRodando);
     if (agendadoQueEstavaRodando) {
       agendadoQueEstavaRodando._agendadoRodando = false;
+      agendadoQueEstavaRodando._tocandoSequenciaStorage = false;
+      agendadoQueEstavaRodando._indiceEmReproducao = null;
       
       if (estadoBlocoInterrompido.idx !== -1 && blocos[estadoBlocoInterrompido.idx] && !blocos[estadoBlocoInterrompido.idx].removido) {
         idxBloco = estadoBlocoInterrompido.idx;
@@ -1544,14 +1592,25 @@ async function tocarAtual() {
       } else if (b.m3ulink) {
           startM3UNow(b);
       } else if (b.arquivos && b.arquivos.length > 0) {
+          stopM3U();
+          stopYouTube();
           video.style.display = 'block';
           document.getElementById('ytplayer').style.display = 'none';
-          
-          if (b.arquivoAtual >= b.arquivos.length) {
-              b.arquivoAtual = 0;
+          video.style.opacity = '1';
+          video.style.backgroundColor = '#000000';
+
+          if (b.arquivoAtual < 0 || b.arquivoAtual >= b.arquivos.length) {
+              b.arquivoAtual = (b._proximoIndiceStorage !== undefined && b._proximoIndiceStorage < b.arquivos.length) ? b._proximoIndiceStorage : 0;
           }
-          
-          const arquivoCorrente = b.arquivos[b.arquivoAtual];
+
+          const indiceAtual = b.arquivoAtual;
+          if (b._tocandoSequenciaStorage && b._indiceEmReproducao === indiceAtual && !video.paused && !video.ended && video.src) {
+              return;
+          }
+
+          b._tocandoSequenciaStorage = true;
+          b._indiceEmReproducao = indiceAtual;
+          const arquivoCorrente = b.arquivos[indiceAtual];
           
           video.pause();
           video.removeAttribute('src');
@@ -1562,11 +1621,20 @@ async function tocarAtual() {
           video.play().catch(() => {});
           
           video.onended = () => {
-              b.arquivoAtual++;
-              if (b.arquivoAtual < b.arquivos.length) {
+              const uidAtual = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : 'anon';
+              const proximoIdx = indiceAtual + 1;
+              b._tocandoSequenciaStorage = false;
+              b._indiceEmReproducao = null;
+
+              if (proximoIdx < b.arquivos.length) {
+                  b.arquivoAtual = proximoIdx;
+                  b._proximoIndiceStorage = proximoIdx;
+                  salvarIndiceStorage(uidAtual, b._firebaseIndex, proximoIdx, b.arquivos.length);
                   tocarAtual();
               } else {
                   b.arquivoAtual = 0;
+                  b._proximoIndiceStorage = 0;
+                  salvarIndiceStorage(uidAtual, b._firebaseIndex, 0, b.arquivos.length);
                   b._agendadoRodando = false;
                   window.proximoBloco();
               }
