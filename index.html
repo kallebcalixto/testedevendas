@@ -488,28 +488,27 @@
   window._firebase_set = set;
   window._firebase_onValue = onValue;
 
-  function obterChaveFilaStorage(uid, firebaseIdx) {
-    return `kbs_fila_storage_${uid || 'anon'}_bloco_${firebaseIdx}`;
-  }
+  window._chaveFilaStorage = function(uid, firebaseIdx) {
+    return `kbs_storage_idx_${uid || 'anon'}_${firebaseIdx}`;
+  };
 
-  function lerIndiceSalvoStorage(uid, firebaseIdx, totalArquivos) {
-    if (!totalArquivos || totalArquivos <= 0) return 0;
+  window._lerFilaStorage = function(uid, firebaseIdx, total) {
+    if (!total || total <= 0) return 0;
     try {
-      const salvo = parseInt(localStorage.getItem(obterChaveFilaStorage(uid, firebaseIdx)), 10);
-      if (!isNaN(salvo) && salvo >= 0 && salvo < totalArquivos) {
-        return salvo;
-      }
+      const raw = localStorage.getItem(window._chaveFilaStorage(uid, firebaseIdx));
+      const n = parseInt(raw, 10);
+      if (!isNaN(n) && n >= 0 && n < total) return n;
     } catch (e) {}
     return 0;
-  }
+  };
 
-  function salvarIndiceStorage(uid, firebaseIdx, proximoIndice, totalArquivos) {
-    if (!totalArquivos || totalArquivos <= 0) return;
-    const indiceNormalizado = ((proximoIndice % totalArquivos) + totalArquivos) % totalArquivos;
+  window._gravarFilaStorage = function(uid, firebaseIdx, idx, total) {
+    if (!total || total <= 0) return;
+    const norm = ((idx % total) + total) % total;
     try {
-      localStorage.setItem(obterChaveFilaStorage(uid, firebaseIdx), String(indiceNormalizado));
+      localStorage.setItem(window._chaveFilaStorage(uid, firebaseIdx), String(norm));
     } catch (e) {}
-  }
+  };
 
   window.iniciarLeituraFirebase = function(referenciaDinamica) {
       window._firebase_onValue(referenciaDinamica, snap => {
@@ -538,19 +537,9 @@
           const estavaRodando = blocoAntigo ? blocoAntigo._agendadoRodando : false;
           const countPreservado = blocoAntigo ? blocoAntigo._count : 0;
 
-          let indiceRetomada = blocoAntigo
-            ? (blocoAntigo._proximoIndiceStorage !== undefined ? blocoAntigo._proximoIndiceStorage : blocoAntigo.arquivoAtual)
-            : lerIndiceSalvoStorage(uidAtual, i, linksArr.length);
-
-          if (indiceRetomada >= linksArr.length) {
-            indiceRetomada = 0;
-          }
-
-          let horariosAdminArr = [];
-          if (Array.isArray(d.horarios) && d.horarios.length > 0) {
-            horariosAdminArr = d.horarios;
-          } else if (d.inicio || d.fim) {
-            horariosAdminArr = [{ inicio: d.inicio || "00:00:00", fim: d.fim || "00:00:00" }];
+          let idxSalvo = window._lerFilaStorage(uidAtual, i, linksArr.length);
+          if (blocoAntigo && typeof blocoAntigo._filaIdx === 'number' && blocoAntigo._filaIdx < linksArr.length) {
+            idxSalvo = blocoAntigo._filaIdx;
           }
 
           let timestampCache = Date.now();
@@ -567,6 +556,13 @@
             };
           });
 
+          let horariosAdminArr = [];
+          if (Array.isArray(d.horarios) && d.horarios.length > 0) {
+            horariosAdminArr = d.horarios;
+          } else if (d.inicio || d.fim) {
+            horariosAdminArr = [{ inicio: d.inicio || "00:00:00", fim: d.fim || "00:00:00" }];
+          }
+
           novosBlocosAgendados.push({
             tipo: 'youtube', 
             nome: d.nome || '', 
@@ -575,10 +571,10 @@
             tempo: 0, 
             sessaoRestante: 0, 
             pauseRestante: 0, 
-            arquivoAtual: indiceRetomada,
-            _proximoIndiceStorage: indiceRetomada,
-            _tocandoSequenciaStorage: blocoAntigo ? Boolean(blocoAntigo._tocandoSequenciaStorage) : false,
-            _indiceEmReproducao: blocoAntigo ? blocoAntigo._indiceEmReproducao : null,
+            arquivoAtual: idxSalvo,
+            _filaIdx: idxSalvo,
+            _rodandoFila: blocoAntigo ? Boolean(blocoAntigo._rodandoFila) : false,
+            _tocandoIndice: blocoAntigo ? blocoAntigo._tocandoIndice : null,
             limitePorCiclo: 0,
             ytlink: d.yt || '', 
             m3ulink: d.m3u || '', 
@@ -608,10 +604,11 @@
             atual.diaSemana = bFb.diaSemana;
             atual.nome = bFb.nome;
             atual.fbLinksArray = bFb.fbLinksArray;
-            if (!atual._tocandoSequenciaStorage || atual.arquivos.length === 0) {
+            if (!atual._rodandoFila || atual.arquivos.length === 0) {
               atual.arquivos = bFb.arquivos;
               atual.progresso = new Array(bFb.arquivos.length).fill(0);
-              if (atual.arquivoAtual >= atual.arquivos.length) {
+              if (atual._filaIdx >= atual.arquivos.length) {
+                atual._filaIdx = 0;
                 atual.arquivoAtual = 0;
               }
             }
@@ -1491,10 +1488,8 @@ function verificarAgendados() {
       }
 
       if (b.tipo === 'youtube' && b.arquivos && b.arquivos.length > 0 && !b.ytlink && !b.m3ulink) {
-        const proximo = (b._proximoIndiceStorage !== undefined ? b._proximoIndiceStorage : b.arquivoAtual) || 0;
-        b.arquivoAtual = proximo < b.arquivos.length ? proximo : 0;
-        b._tocandoSequenciaStorage = false;
-        b._indiceEmReproducao = null;
+        b._rodandoFila = false;
+        b._tocandoIndice = null;
       }
       
       blocos.forEach(bl => bl._agendadoRodando = false);
@@ -1504,8 +1499,8 @@ function verificarAgendados() {
     const agendadoQueEstavaRodando = blocos.find(b => b._agendadoRodando);
     if (agendadoQueEstavaRodando) {
       agendadoQueEstavaRodando._agendadoRodando = false;
-      agendadoQueEstavaRodando._tocandoSequenciaStorage = false;
-      agendadoQueEstavaRodando._indiceEmReproducao = null;
+      agendadoQueEstavaRodando._rodandoFila = false;
+      agendadoQueEstavaRodando._tocandoIndice = null;
       
       if (estadoBlocoInterrompido.idx !== -1 && blocos[estadoBlocoInterrompido.idx] && !blocos[estadoBlocoInterrompido.idx].removido) {
         idxBloco = estadoBlocoInterrompido.idx;
@@ -1533,6 +1528,60 @@ function verificarAgendados() {
       } else { window.proximoBloco(); }
     }
   }
+}
+
+function tocarFilaStorage(b, indiceForcado) {
+  if (!b || !b.arquivos || b.arquivos.length === 0) return;
+
+  const total = b.arquivos.length;
+  let alvo = (typeof indiceForcado === 'number') ? indiceForcado : (typeof b._filaIdx === 'number' ? b._filaIdx : 0);
+  if (alvo < 0 || alvo >= total) alvo = 0;
+
+  if (b._rodandoFila && b._tocandoIndice === alvo && !video.paused && !video.ended && video.src) {
+    return;
+  }
+
+  stopM3U();
+  stopYouTube();
+  detachTimers();
+
+  b.arquivoAtual = alvo;
+  b._filaIdx = alvo;
+  b._rodandoFila = true;
+  b._tocandoIndice = alvo;
+
+  video.style.display = 'block';
+  document.getElementById('ytplayer').style.display = 'none';
+  video.style.opacity = '1';
+  video.style.backgroundColor = '#000000';
+
+  const item = b.arquivos[alvo];
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
+  video.src = item.url;
+  video.load();
+  video.play().catch(() => {});
+
+  video.onended = () => {
+    const uidAtual = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : 'anon';
+    const proximo = alvo + 1;
+    b._rodandoFila = false;
+    b._tocandoIndice = null;
+
+    if (proximo < total) {
+      b.arquivoAtual = proximo;
+      b._filaIdx = proximo;
+      if (window._gravarFilaStorage) window._gravarFilaStorage(uidAtual, b._firebaseIndex, proximo, total);
+      tocarFilaStorage(b, proximo);
+    } else {
+      b.arquivoAtual = 0;
+      b._filaIdx = 0;
+      if (window._gravarFilaStorage) window._gravarFilaStorage(uidAtual, b._firebaseIndex, 0, total);
+      b._agendadoRodando = false;
+      window.proximoBloco();
+    }
+  };
 }
 
 async function tocarAtual() {
@@ -1592,53 +1641,7 @@ async function tocarAtual() {
       } else if (b.m3ulink) {
           startM3UNow(b);
       } else if (b.arquivos && b.arquivos.length > 0) {
-          stopM3U();
-          stopYouTube();
-          video.style.display = 'block';
-          document.getElementById('ytplayer').style.display = 'none';
-          video.style.opacity = '1';
-          video.style.backgroundColor = '#000000';
-
-          if (b.arquivoAtual < 0 || b.arquivoAtual >= b.arquivos.length) {
-              b.arquivoAtual = (b._proximoIndiceStorage !== undefined && b._proximoIndiceStorage < b.arquivos.length) ? b._proximoIndiceStorage : 0;
-          }
-
-          const indiceAtual = b.arquivoAtual;
-          if (b._tocandoSequenciaStorage && b._indiceEmReproducao === indiceAtual && !video.paused && !video.ended && video.src) {
-              return;
-          }
-
-          b._tocandoSequenciaStorage = true;
-          b._indiceEmReproducao = indiceAtual;
-          const arquivoCorrente = b.arquivos[indiceAtual];
-          
-          video.pause();
-          video.removeAttribute('src');
-          video.load();
-          
-          video.src = arquivoCorrente.url;
-          video.load();
-          video.play().catch(() => {});
-          
-          video.onended = () => {
-              const uidAtual = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser.uid : 'anon';
-              const proximoIdx = indiceAtual + 1;
-              b._tocandoSequenciaStorage = false;
-              b._indiceEmReproducao = null;
-
-              if (proximoIdx < b.arquivos.length) {
-                  b.arquivoAtual = proximoIdx;
-                  b._proximoIndiceStorage = proximoIdx;
-                  salvarIndiceStorage(uidAtual, b._firebaseIndex, proximoIdx, b.arquivos.length);
-                  tocarAtual();
-              } else {
-                  b.arquivoAtual = 0;
-                  b._proximoIndiceStorage = 0;
-                  salvarIndiceStorage(uidAtual, b._firebaseIndex, 0, b.arquivos.length);
-                  b._agendadoRodando = false;
-                  window.proximoBloco();
-              }
-          };
+          tocarFilaStorage(b);
       }
       return; 
   }
