@@ -522,25 +522,16 @@
             horariosAdminArr = [{ inicio: d.inicio || "00:00:00", fim: d.fim || "00:00:00" }];
           }
 
+          let timestampCache = Date.now();
           let listaArquivosFirebase = linksArr.map((linkUrl, indexUrl) => {
-            let urlFinal = linkUrl;
-            if (linkUrl && linkUrl.includes('dropbox.com')) {
-                urlFinal = `https://kbs-backend-k3d0.onrender.com/proxy-video?url=${encodeURIComponent(linkUrl)}`;
+            let urlComAntiCache = linkUrl;
+            if (linkUrl && !linkUrl.startsWith('blob:')) {
+              const separador = linkUrl.includes('?') ? '&' : '?';
+              urlComAntiCache = `${linkUrl}${separador}v_kbs=${timestampCache}_${indexUrl}`;
             }
-
-            let nomeExtraido = (d.nome || "video_nuvem") + "_" + (indexUrl + 1) + ".mp4";
-            try {
-                let urlObj = new URL(linkUrl);
-                let pathParts = urlObj.pathname.split('/');
-                let ultimoSegmento = pathParts[pathParts.length - 1];
-                if (ultimoSegmento && ultimoSegmento.includes('.')) {
-                    nomeExtraido = decodeURIComponent(ultimoSegmento);
-                }
-            } catch(e) {}
-
             return {
-              url: urlFinal, 
-              file: { name: nomeExtraido }, 
+              url: urlComAntiCache, 
+              file: { name: (d.nome || "video_nuvem") + "_" + (indexUrl + 1) + ".mp4" }, 
               duration: 0 
             };
           });
@@ -1306,14 +1297,16 @@ window.carregarArquivosNuvem = function(i, textoLinks) {
         let nomeExtraido = "";
 
         if (linkUrl.includes('dropbox.com')) {
-            urlFinal = `https://kbs-backend-k3d0.onrender.com/proxy-video?url=${encodeURIComponent(linkUrl)}`;
+            urlFinal = linkUrl.replace(/\?dl=0$/, '').replace(/&dl=0$/, '');
+            if (!urlFinal.includes('?')) urlFinal += '?dl=1';
+            else if (!urlFinal.includes('dl=1')) urlFinal += '&dl=1';
 
             try {
                 let urlObj = new URL(linkUrl);
                 let pathParts = urlObj.pathname.split('/');
                 let ultimoSegmento = pathParts[pathParts.length - 1];
                 if (ultimoSegmento && ultimoSegmento.includes('.')) {
-                    nomeExtraido = decodeURIComponent(ultimoSegmento);
+                    nomeExtraido = ultimoSegmento;
                 }
             } catch(e) {}
         }
@@ -1733,7 +1726,7 @@ function startM3UNow(b) {
                     case Hls.ErrorTypes.MEDIA_ERROR: hlsInstance.recoverMediaError(); break;
                     default: stopM3U(); window.proximoBloco(); break;
                 }
-        }
+          }
         });
     } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
         video.src = b.m3ulink; video.addEventListener('loadedmetadata', () => video.play());
