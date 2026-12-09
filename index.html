@@ -86,6 +86,27 @@
   .layout-destravado { background: #ff4d4d !important; color: #fff; }
   .layout-travado { background: #2e7d32 !important; color: #fff; }
 
+  #btn-reset-overlays {
+    position: fixed;
+    bottom: 20px;
+    right: 225px;
+    z-index: 99999;
+    padding: 15px 20px;
+    border-radius: 50px;
+    font-weight: bold;
+    box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border: 2px solid #fff;
+    cursor: pointer;
+    background: #1976d2 !important;
+    color: #fff;
+  }
+  #btn-reset-overlays:hover {
+    background: #2196f3 !important;
+  }
+
   #tela-pagamento {
     position: fixed; 
     top: 0; left: 0; 
@@ -1934,8 +1955,35 @@ function renderizarListaHorarios(i) {
     `).join('');
 }
 
+window.resetarOverlaysPadrao = function() {
+  if (!confirm("Deseja restaurar a posição e o tamanho original dos overlays?")) return;
+
+  const overlaysPadrao = {
+    "letreiro-kbs-auto": {"top":"31.2847px","left":"91.2431px","right":"","bottom":"","width":"415px","height":"42px"},
+    "letreiro-aseguir": {"top":"73.3958px","left":"21.3333px","right":"","bottom":"","width":"476px","height":""},
+    "banner-somente-logo": {"top":"782.271px","left":"1020.25px","right":"","bottom":"","width":"","height":""},
+    "novo-banner-independente": {"top":"-49.9618px","left":"-19.0104px","right":"","bottom":"","width":"1379px","height":"792px"}
+  };
+
+  window.aplicarLayout(overlaysPadrao);
+
+  try {
+    const layoutAtual = JSON.parse(localStorage.getItem('kbs_layout') || '{}');
+    Object.assign(layoutAtual, overlaysPadrao);
+    localStorage.setItem('kbs_layout', JSON.stringify(layoutAtual));
+  } catch (e) {}
+
+  alert("✔ Overlays restaurados para a posição original!");
+};
+
 let layoutTravado = true;
 const btnTrava = document.createElement('button'); btnTrava.id = 'btn-trava-layout'; btnTrava.innerHTML = '🔒 Layout Travado'; btnTrava.className = 'layout-travado'; document.body.appendChild(btnTrava);
+
+const btnResetOverlays = document.createElement('button');
+btnResetOverlays.id = 'btn-reset-overlays';
+btnResetOverlays.innerHTML = '🔄 Resetar Overlays';
+btnResetOverlays.onclick = window.resetarOverlaysPadrao;
+document.body.appendChild(btnResetOverlays);
 
 btnTrava.onclick = () => {
   layoutTravado = !layoutTravado;
